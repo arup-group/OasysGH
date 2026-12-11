@@ -1285,40 +1285,7 @@ namespace OasysGH.Components {
       else if (_type == typeof(IPerimeterProfile)) {
         var gh_typ = new GH_ObjectWrapper();
         if (DA.GetData(0, ref gh_typ)) {
-          Brep brep = null;
-          Curve crv = null;
-          if (GH_Convert.ToBrep(gh_typ.Value, ref brep, GH_Conversion.Both)) {
-            BrepPolylineResult brepInfo = Geometry.PolyLineFromBrep(brep);
-
-            IPolygon perimeter = Geometry.PolygonFromRhinoPolyline(brepInfo.Boundary, _lengthUnit, brepInfo.Plane);
-
-            IList<IPolygon> voidPolygons = new List<IPolygon>();
-            foreach (Polyline voids in brepInfo.Voids) {
-              voidPolygons.Add(Geometry.PolygonFromRhinoPolyline(voids, _lengthUnit, brepInfo.Plane));
-            }
-
-            profile = new PerimeterProfile(perimeter, voidPolygons);
-            PerimeterProfilePlane = brepInfo.Plane;
-          }
-          else if (GH_Convert.ToCurve(gh_typ.Value, ref crv, GH_Conversion.Both)) {
-            if (crv.TryGetPolyline(out Polyline solid)) {
-              // get local plane
-              Plane.FitPlaneToPoints(solid.ToList(), out PerimeterProfilePlane);
-
-              IPolygon perimeter = Geometry.PolygonFromRhinoPolyline(solid, _lengthUnit, PerimeterProfilePlane);
-              IList<IPolygon> voidPolygons = new List<IPolygon>();
-
-              profile = new PerimeterProfile(perimeter, voidPolygons);
-            }
-            else {
-              AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Unable to convert input " + Params.Input[0].NickName + " to polyline");
-              return null;
-            }
-          }
-          else {
-            AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Unable to convert " + Params.Input[0].NickName + " to boundary");
-            return null;
-          }
+          profile = CreatePerimeterProfile(gh_typ.Value);
         }
         else {
           AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Unable to convert " + Params.Input[0].NickName + " to boundary");
@@ -1331,6 +1298,44 @@ namespace OasysGH.Components {
       }
 
       return profile;
+    }
+
+    private IProfile CreatePerimeterProfile(object input) {
+      var document = Rhino.RhinoDoc.ActiveDoc;
+      BrepPolylineResult boundary;
+      Brep brep = null;
+      Curve curve = null;
+      if (GH_Convert.ToBrep(input, ref brep, GH_Conversion.Both)) {
+        boundary = Geometry.PolyLineFromBrep(brep, document);
+      }
+      else if (GH_Convert.ToCurve(input, ref curve, GH_Conversion.Both)) {
+        bool isPlanar = document == null
+          ? curve.TryGetPlane(out _)
+          : curve.TryGetPlane(out _, document.ModelAbsoluteTolerance);
+        if (!curve.IsClosed || !isPlanar) {
+          AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "The profile boundary must be closed and planar.");
+          return null;
+        }
+        bool approximated = false;
+        Polyline solid = Geometry.PolylineFromCurve(curve, document, ref approximated);
+        Plane.FitPlaneToPoints(solid.ToList(), out Plane plane);
+        boundary = new BrepPolylineResult(solid, new List<Polyline>(), Geometry.ProfilePlane(solid, plane), approximated);
+      }
+      else {
+        AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Unable to convert " + Params.Input[0].NickName + " to boundary");
+        return null;
+      }
+
+      if (boundary.IsApproximated) {
+        AddRuntimeMessage(GH_RuntimeMessageLevel.Remark, $"Curved profile boundaries were approximated using the Rhino document tolerance ({document.ModelAbsoluteTolerance:g}).");
+      }
+      PerimeterProfilePlane = boundary.Plane;
+      IPolygon perimeter = Geometry.PolygonFromRhinoPolyline(boundary.Boundary, _lengthUnit, boundary.Plane);
+      IList<IPolygon> voidPolygons = new List<IPolygon>();
+      foreach (Polyline voidBoundary in boundary.Voids) {
+        voidPolygons.Add(Geometry.PolygonFromRhinoPolyline(voidBoundary, _lengthUnit, boundary.Plane));
+      }
+      return new PerimeterProfile(perimeter, voidPolygons);
     }
 
     protected virtual void UpdateParameters() {

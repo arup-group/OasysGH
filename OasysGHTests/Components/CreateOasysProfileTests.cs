@@ -92,11 +92,12 @@ namespace OasysGHTests.Components {
       var comp = new CreateProfile();
       comp.SetSelected(0, 13);
       comp.SetSelected(1, 2);
-      ComponentTestHelper.SetInput(comp, new LineCurve(new Point3d(0, 0, 0), new Point3d(2, 1, 0)));
+      var boundary = new Rectangle3d(Plane.WorldXY, new Interval(-1, 1), new Interval(-0.5, 0.5)).ToNurbsCurve();
+      ComponentTestHelper.SetInput(comp, boundary);
       var output = (OasysProfileGoo)ComponentTestHelper.GetOutput(comp);
       Assert.NotNull(output);
       Assert.Equal(comp.PerimeterProfilePlane, Plane.WorldXY);
-      Assert.Contains("GEO P(m) M(0|0) L(2|1)", output.ToString());
+      Assert.Contains("GEO P(m) M(-1|-0.5) L(1|-0.5) L(1|0.5) L(-1|0.5)", output.ToString());
     }
 
     [Fact]
