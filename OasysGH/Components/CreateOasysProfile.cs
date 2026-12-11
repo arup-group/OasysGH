@@ -1309,7 +1309,10 @@ namespace OasysGH.Components {
         boundary = Geometry.PolyLineFromBrep(brep, document);
       }
       else if (GH_Convert.ToCurve(input, ref curve, GH_Conversion.Both)) {
-        if (!curve.IsClosed || !curve.TryGetPlane(out _)) {
+        bool isPlanar = document == null
+          ? curve.TryGetPlane(out _)
+          : curve.TryGetPlane(out _, document.ModelAbsoluteTolerance);
+        if (!curve.IsClosed || !isPlanar) {
           AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "The profile boundary must be closed and planar.");
           return null;
         }

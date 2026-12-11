@@ -82,7 +82,13 @@ namespace OasysGH.Helpers {
       }
 
       BrepFace mainFace = brep.Faces.OrderByDescending(face => face.GetBoundingBox(true).Area).FirstOrDefault();
-      if (mainFace == null || !mainFace.TryGetPlane(out Plane plane)) {
+      if (mainFace == null) {
+        throw new ArgumentException("The profile Brep must have a planar face.", nameof(brep));
+      }
+      bool isPlanar = document == null
+        ? mainFace.TryGetPlane(out Plane plane)
+        : mainFace.TryGetPlane(out plane, document.ModelAbsoluteTolerance);
+      if (!isPlanar) {
         throw new ArgumentException("The profile Brep must have a planar face.", nameof(brep));
       }
 
@@ -94,8 +100,7 @@ namespace OasysGH.Helpers {
           voids.Add(PolylineFromCurve(loop.To3dCurve(), document, ref approximated));
         }
       }
-      plane = PlaneFromFace(mainFace);
-      return new BrepPolylineResult(boundary, voids, ProfilePlane(boundary, plane), approximated);
+      return new BrepPolylineResult(boundary, voids, ProfilePlane(boundary, OrientPlane(plane)), approximated);
     }
 
     public static Polyline PolylineFromCurve(Curve curve, Rhino.RhinoDoc document, ref bool approximated) {
@@ -119,6 +124,10 @@ namespace OasysGH.Helpers {
 
     private static Plane PlaneFromFace(BrepFace mainFace) {
       mainFace.TryGetPlane(out Plane plane);
+      return OrientPlane(plane);
+    }
+
+    private static Plane OrientPlane(Plane plane) {
       // planer normal should point upwards
       // for consistent profile creation
       if (plane.Normal.Z < 0) {

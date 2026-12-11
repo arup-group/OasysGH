@@ -143,6 +143,27 @@ namespace OasysGHTests.Helpers {
     }
 
     [Fact]
+    public void BrepPlanarityUsesDocumentTolerance() {
+      Brep brep = Brep.CreateFromCornerPoints(
+        new Point3d(0, 0, 0), new Point3d(2, 0, 0),
+        new Point3d(2, 2, 0.0001), new Point3d(0, 2, 0), 0.000001);
+      Assert.NotNull(brep);
+      using (var document = RhinoDoc.Create(string.Empty)) {
+        document.ModelAbsoluteTolerance = 0.001;
+        var result = Geometry.PolyLineFromBrep(brep, document);
+        Assert.True(result.Plane.IsValid);
+        Assert.True(result.Boundary.IsClosed);
+        foreach (var point in result.Boundary) {
+          Assert.True(Math.Abs(result.Plane.DistanceTo(point)) <= document.ModelAbsoluteTolerance);
+        }
+
+        document.ModelAbsoluteTolerance = 0.000001;
+        Assert.Throws<ArgumentException>(() => Geometry.PolyLineFromBrep(brep, document));
+        Assert.Throws<ArgumentException>(() => Geometry.PolyLineFromBrep(brep, null));
+      }
+    }
+
+    [Fact]
     public void CurvedBrepWithoutDocumentToleranceFails() {
       Brep brep = ComponentTestHelper.CreatePlanarBrep(new Circle(Plane.WorldXY, 5).ToNurbsCurve());
       Assert.Throws<ArgumentException>(() => Geometry.PolyLineFromBrep(brep, null));
