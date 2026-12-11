@@ -15,11 +15,13 @@ namespace OasysGH.Helpers {
     public Polyline Boundary { get; }
     public List<Polyline> Voids { get; }
     public Plane Plane { get; }
+    public bool IsApproximated { get; }
 
-    public BrepPolylineResult(Polyline boundary, List<Polyline> voids, Plane plane) {
+    public BrepPolylineResult(Polyline boundary, List<Polyline> voids, Plane plane, bool isApproximated = false) {
       Boundary = boundary;
       Voids = voids;
       Plane = plane;
+      IsApproximated = isApproximated;
     }
   }
 
@@ -72,6 +74,47 @@ namespace OasysGH.Helpers {
       Plane plane = PlaneFromFace(mainFace);
 
       return new BrepPolylineResult(polyline, voids, plane);
+    }
+
+    public static BrepPolylineResult PolyLineFromBrep(Brep brep, Rhino.RhinoDoc document) {
+      if (brep == null) {
+        throw new ArgumentNullException(nameof(brep));
+      }
+
+      BrepFace mainFace = brep.Faces.OrderByDescending(face => face.GetBoundingBox(true).Area).FirstOrDefault();
+      if (mainFace == null || !mainFace.TryGetPlane(out Plane plane)) {
+        throw new ArgumentException("The profile Brep must have a planar face.", nameof(brep));
+      }
+
+      bool approximated = false;
+      Polyline boundary = PolylineFromCurve(mainFace.OuterLoop.To3dCurve(), document, ref approximated);
+      var voids = new List<Polyline>();
+      foreach (BrepLoop loop in mainFace.Loops) {
+        if (loop.LoopType == BrepLoopType.Inner) {
+          voids.Add(PolylineFromCurve(loop.To3dCurve(), document, ref approximated));
+        }
+      }
+      plane = PlaneFromFace(mainFace);
+      return new BrepPolylineResult(boundary, voids, ProfilePlane(boundary, plane), approximated);
+    }
+
+    public static Polyline PolylineFromCurve(Curve curve, Rhino.RhinoDoc document, ref bool approximated) {
+      if (curve.TryGetPolyline(out Polyline polyline)) {
+        return polyline;
+      }
+      if (document == null || document.ModelAbsoluteTolerance <= 0 || document.ModelAngleToleranceRadians <= 0) {
+        throw new ArgumentException("A Rhino document with valid model tolerances is required to approximate a curved profile.");
+      }
+      var approximation = curve.ToPolyline(document.ModelAbsoluteTolerance, document.ModelAngleToleranceRadians, 0, 0);
+      if (approximation == null || !approximation.TryGetPolyline(out polyline) || !polyline.IsClosed || !polyline.IsValid) {
+        throw new ArgumentException("Cannot approximate the profile boundary as a closed polyline.");
+      }
+      approximated = true;
+      return polyline;
+    }
+
+    public static Plane ProfilePlane(Polyline boundary, Plane plane) {
+      return boundary.All(point => Math.Abs(point.X) <= Rhino.RhinoMath.ZeroTolerance) ? Plane.WorldYZ : plane;
     }
 
     private static Plane PlaneFromFace(BrepFace mainFace) {

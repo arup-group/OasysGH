@@ -4,6 +4,7 @@ using GsaGHTests.Helpers;
 using Oasys.Taxonomy.Geometry;
 using OasysGH.Helpers;
 using OasysUnits.Units;
+using Rhino;
 using Rhino.Geometry;
 using Xunit;
 
@@ -110,6 +111,58 @@ namespace OasysGHTests.Helpers {
       Brep brep = ComponentTestHelper.CreatePlanarBrep(circle.ToNurbsCurve());
       Exception ex = Assert.Throws<Exception>(() => Geometry.PolyLineFromBrep(brep));
       Assert.Contains("Cannot extract polyline from Brep", ex.Message);
+    }
+
+    [Fact]
+    public void CurvedBrepIsApproximatedToRequestedTolerance() {
+      const double tolerance = 0.001;
+      using (var document = RhinoDoc.Create(string.Empty)) {
+        document.ModelAbsoluteTolerance = tolerance;
+        var circle = new Circle(Plane.WorldXY, 5.0);
+        Brep brep = ComponentTestHelper.CreatePlanarBrep(circle.ToNurbsCurve());
+        BrepPolylineResult result = Geometry.PolyLineFromBrep(brep, document);
+
+        Assert.True(result.IsApproximated);
+        Assert.True(result.Boundary.IsClosed);
+        Assert.True(result.Boundary.Count > 4);
+        foreach (Line segment in result.Boundary.GetSegments()) {
+          double deviation = Math.Abs(segment.PointAt(0.5).DistanceTo(Point3d.Origin) - circle.Radius);
+          Assert.True(deviation <= tolerance, $"Deviation {deviation} exceeds {tolerance}");
+        }
+      }
+    }
+
+    [Fact]
+    public void LinearBrepDoesNotRequireToleranceOrApproximation() {
+      var boundary = new Rectangle3d(Plane.WorldYZ, 10.0, 5.0).ToNurbsCurve();
+      var result = Geometry.PolyLineFromBrep(ComponentTestHelper.CreatePlanarBrep(boundary), null);
+
+      Assert.False(result.IsApproximated);
+      Assert.Equal(Plane.WorldYZ, result.Plane);
+      Assert.Equal(5, result.Boundary.Count);
+    }
+
+    [Fact]
+    public void CurvedBrepWithoutDocumentToleranceFails() {
+      Brep brep = ComponentTestHelper.CreatePlanarBrep(new Circle(Plane.WorldXY, 5).ToNurbsCurve());
+      Assert.Throws<ArgumentException>(() => Geometry.PolyLineFromBrep(brep, null));
+    }
+
+    [Fact]
+    public void CurvedInnerLoopIsApproximated() {
+      var boundary = new Rectangle3d(Plane.WorldXY, 10, 10).ToNurbsCurve();
+      var hole = new Circle(new Plane(new Point3d(5, 5, 0), Vector3d.ZAxis), 2).ToNurbsCurve();
+      var brep = Brep.CreatePlanarBreps(new Curve[] { boundary, hole }, 0.001)[0];
+      using (var document = RhinoDoc.Create(string.Empty)) {
+        document.ModelAbsoluteTolerance = 0.001;
+        var result = Geometry.PolyLineFromBrep(brep, document);
+
+        Assert.True(result.IsApproximated);
+        Assert.Equal(5, result.Boundary.Count);
+        Assert.Single(result.Voids);
+        Assert.True(result.Voids[0].IsClosed);
+        Assert.True(result.Voids[0].Count > 4);
+      }
     }
 
     [Fact]
